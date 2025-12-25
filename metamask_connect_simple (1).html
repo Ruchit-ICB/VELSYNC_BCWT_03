@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>MetaMask Connect — Simple Example</title>
+  <style>
+    :root{font-family:Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial;}
+    body{display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;background:linear-gradient(180deg,#0f172a,#020617);color:#e6eef8}
+    .card{width:420px;padding:22px;border-radius:12px;background:linear-gradient(180deg, rgba(255,255,255,0.03), rgba(255,255,255,0.02));box-shadow:0 8px 30px rgba(2,6,23,0.6);}
+    h1{font-size:18px;margin:0 0 12px}
+    p{margin:6px 0;color:#cfe3ff}
+    .row{display:flex;gap:8px;align-items:center}
+    button{background:#0ea5e9;border:none;padding:10px 14px;border-radius:8px;color:#04263a;font-weight:600;cursor:pointer}
+    button:disabled{opacity:.5;cursor:not-allowed}
+    .mono{font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, 'Roboto Mono', 'Helvetica Neue', monospace;font-size:13px;background:rgba(255,255,255,0.02);padding:8px;border-radius:8px;overflow-wrap:anywhere}
+    .chip{display:inline-block;padding:6px 8px;border-radius:999px;background:rgba(255,255,255,0.03);font-size:13px}
+    .small{font-size:13px;color:#a9c1e6}
+    .error{color:#ffb4b4}
+  </style>
+</head>
+<body>
+  <div class="card" role="main">
+    <h1>Connect your MetaMask wallet</h1>
+    <p class="small">This is a tiny single-file demo showing how to detect MetaMask and let users connect using <span class="chip">ethers.js</span>.</p>
+
+    <div style="margin-top:14px;display:grid;gap:8px">
+      <div class="row">
+        <button id="connectBtn">Connect Wallet</button>
+        <button id="disconnectBtn" style="background:#ef4444">Disconnect</button>
+      </div>
+
+      <div id="status" class="small">Status: <span id="statusText">Not connected</span></div>
+
+      <div id="accountBox" style="display:none">
+        <p class="small">Connected address</p>
+        <div id="address" class="mono"></div>
+
+        <p class="small" style="margin-top:8px">Network</p>
+        <div id="network" class="chip"></div>
+
+        <p class="small" style="margin-top:8px">Balance</p>
+        <div id="balance" class="mono"></div>
+      </div>
+
+      <div id="message" class="small" style="margin-top:8px"></div>
+
+      <hr style="border:none;border-top:1px solid rgba(255,255,255,0.03);margin:10px 0"/>
+      <p class="small">Notes:</p>
+      <ul class="small">
+        <li>MetaMask must be installed and unlocked in the browser.</li>
+        <li>This demo uses the window.ethereum provider injected by MetaMask and <code>ethers.js</code> for convenience.</li>
+      </ul>
+    </div>
+  </div>
+
+  <!-- Ethers.js from CDN (UMD build) -->
+  <script src="https://cdn.jsdelivr.net/npm/ethers@6.9.0/dist/ethers.umd.min.js"></script>
+  <script>
+    // Avoid repeating code in external context: this script is the only runtime code for the demo.
+    (function () {
+      const connectBtn = document.getElementById('connectBtn')
+      const disconnectBtn = document.getElementById('disconnectBtn')
+      const statusText = document.getElementById('statusText')
+      const accountBox = document.getElementById('accountBox')
+      const addressEl = document.getElementById('address')
+      const networkEl = document.getElementById('network')
+      const balanceEl = document.getElementById('balance')
+      const messageEl = document.getElementById('message')
+
+      let provider = null
+      let signer = null
+      let currentAccount = null
+
+      // Utility: shorten an address
+      function shortAddr(addr) {
+        if (!addr) return ''
+        return addr.slice(0,6) + '…' + addr.slice(-4)
+      }
+
+      // Update UI depending on connection state
+      function setConnected(account) {
+        if (account) {
+          statusText.textContent = 'Connected'
+          accountBox.style.display = 'block'
+          addressEl.textContent = shortAddr(account)
+          connectBtn.disabled = true
+          disconnectBtn.disabled = false
+        } else {
+          statusText.textContent = 'Not connected'
+          accountBox.style.display = 'none'
+          addressEl.textContent = ''
+          networkEl.textContent = ''
+          balanceEl.textContent = ''
+          connectBtn.disabled = false
+          disconnectBtn.disabled = true
+        }
+      }
+
+      // Display a short transient message
+      function showMsg(text, isError = false) {
+        messageEl.textContent = text
+        messageEl.className = isError ? 'small error' : 'small'
+        setTimeout(()=>{ messageEl.textContent = '' }, 6000)
+      }
+
+      // Read account balance and network (ethers.js)
+      async function refreshAccountInfo() {
+        if (!signer) return
+        try {
+          const account = await signer.getAddress()
+          currentAccount = account
+          addressEl.textContent = shortAddr(account)
+
+          const network = await provider.getNetwork()
+          networkEl.textContent = `${network.name} (chainId: ${network.chainId})`
+
+          const balance = await provider.getBalance(account)
+          // formatEther requires ethers.formatEther in v6
+          balanceEl.textContent = ethers.formatEther(balance) + ' ETH'
+        } catch (err) {
+          console.error(err)
+          showMsg('Failed to fetch account info', true)
+        }
+      }
+
+      // Connect flow
+      async function connect() {
+        if (!window.ethereum) {
+          showMsg('MetaMask not detected. Install MetaMask and try again.', true)
+          return
+        }
+
+        try {
+          // Request accounts (this opens MetaMask popup)
+          const accounts = await window.ethereum.request({ method: 'eth_requestAccounts' })
+          if (!accounts || accounts.length === 0) throw new Error('No accounts')
+
+          // Create ethers provider + signer from the injected provider
+          provider = new ethers.BrowserProvider(window.ethereum)
+          signer = await provider.getSigner()
+
+          currentAccount = accounts[0]
+          setConnected(currentAccount)
+          await refreshAccountInfo()
+
+          showMsg('Wallet connected')
+        } catch (err) {
+          console.error(err)
+          showMsg('Connection rejected or failed', true)
+        }
+      }
+
+      // Disconnect (soft; MetaMask does not provide programmatic disconnect)
+      function disconnect() {
+        // Can't fully disconnect programmatically. We clear local UI state.
+        provider = null
+        signer = null
+        currentAccount = null
+        setConnected(null)
+        showMsg('Disconnected (UI only)')
+      }
+
+      // Handle account / chain changes
+      function setupListeners() {
+        if (!window.ethereum) return
+
+        window.ethereum.on('accountsChanged', (accounts) => {
+          console.log('accountsChanged', accounts)
+          if (accounts.length === 0) {
+            // user locked / disconnected
+            disconnect()
+          } else {
+            // update account
+            currentAccount = accounts[0]
+            // Recreate provider + signer and refresh info
+            provider = new ethers.BrowserProvider(window.ethereum)
+            signer = provider.getSigner()
+            setConnected(currentAccount)
+            refreshAccountInfo()
+            showMsg('Account changed')
+          }
+        })
+
+        window.ethereum.on('chainChanged', (chainId) => {
+          console.log('chainChanged', chainId)
+          // chainId is hex string, but ethers handles it via provider.getNetwork()
+          if (provider && signer) refreshAccountInfo()
+          showMsg('Network changed')
+        })
+      }
+
+      // Initialize UI + listeners
+      function init() {
+        connectBtn.addEventListener('click', connect)
+        disconnectBtn.addEventListener('click', disconnect)
+
+        disconnectBtn.disabled = true
+
+        // If MetaMask is installed, initialize provider immediately
+        if (window.ethereum) {
+          provider = new ethers.BrowserProvider(window.ethereum)
+          provider.getSigner().then(s => {
+            signer = s
+            return signer.getAddress()
+          }).then(addr => {
+            currentAccount = addr
+            setConnected(addr)
+            refreshAccountInfo()
+          }).catch(() => {
+            setConnected(null)
+          })
+        }
+
+        setupListeners()
+      }
+
+      init()
+
+    })()
+  </script>
+</body>
+</html>
